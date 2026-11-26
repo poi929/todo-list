@@ -45,6 +45,7 @@ function harness() {
   const dates = [], calendar = [];
   context.openDailyOverview = date => {dates.push(date);api.setState({selectedDate:date});};
   context.shiftCalendar = direction => calendar.push(direction);
+  context.navigateFast = () => {};
   api.bindSwipeGestures();
   function fire(name,target=nodes['#todayView'],patch={}) {
     const event={target,button:0,isPrimary:true,pointerId:1,pointerType:'touch',
@@ -186,7 +187,29 @@ test('an old toast gesture cannot dismiss a replacement notification',()=>{
 });
 
 test('calendar swipes continue to use the current calendar navigation',()=>{
-  const h=harness();h.api.setState({view:'calendar'});
+  const h=harness();h.api.setState({view:'calendar',calendarMode:'week'});
   h.swipe(h.nodes['#calendarBody']);h.swipe(h.nodes['#calendarBody'],120);
   assert.deepEqual(h.calendar,[1,-1]);assert.equal(h.dates.length,0);
+});
+
+test('month view swipes move the selected day instead of the month',()=>{
+  const h=harness();
+  h.api.setState({view:'calendar',calendarMode:'month',selectedDate:'2026-11-26',monthCursor:'2026-11-26'});
+  h.swipe(h.nodes['#calendarBody']);
+  assert.equal(h.api.getState().selectedDate,'2026-11-27');
+  h.swipe(h.nodes['#calendarBody'],120);h.swipe(h.nodes['#calendarBody'],120);
+  assert.equal(h.api.getState().selectedDate,'2026-11-25');
+  assert.equal(h.api.getState().monthCursor,'2026-11-26');
+  assert.deepEqual(h.calendar,[]);
+});
+
+test('month view day swipes follow into the next or previous month',()=>{
+  const h=harness();
+  h.api.setState({view:'calendar',calendarMode:'month',selectedDate:'2026-11-30',monthCursor:'2026-11-01'});
+  h.swipe(h.nodes['#calendarBody']);
+  assert.equal(h.api.getState().selectedDate,'2026-12-01');
+  assert.equal(h.api.getState().monthCursor,'2026-12-01');
+  h.swipe(h.nodes['#calendarBody'],120);
+  assert.equal(h.api.getState().selectedDate,'2026-11-30');
+  assert.equal(h.api.getState().monthCursor,'2026-11-30');
 });

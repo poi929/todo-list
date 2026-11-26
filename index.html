@@ -1570,7 +1570,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "v132";
+    const APP_VERSION = "v133";
     // 保存キーは変更しない。旧版の removeOldStorageKeys() は「todo-calendar-board-v数字」の
     // 自分以外のキーを削除するため、キー名を変えると旧版へ戻した時に新データが消える。
     const STORAGE_KEY = "todo-calendar-board-v96";
@@ -8467,6 +8467,15 @@
       navigateFast("calendar");
     }
 
+    // 月表示の左右スワイプは、月ではなく選んでいる日を1日ずつ動かす。
+    // 月をまたいだときは、その日を含む月を表示する。前後の矢印ボタンは従来どおり月を移動する。
+    function shiftMonthSelectedDate(direction) {
+      const date = dateOffset(state.selectedDate || todayString(), direction);
+      state.selectedDate = date;
+      if (firstDateOfMonth(date) !== firstDateOfMonth(state.monthCursor || todayString())) state.monthCursor = date;
+      navigateFast("calendar");
+    }
+
     function goCalendarToday() {
       const today = todayString();
       state.selectedDate = today;
@@ -8535,7 +8544,8 @@
       setupSwipe($("#toast"), hideToast, {
         threshold:48, enabled:() => !$("#toast").hidden, key:() => toastSequence
       });
-      setupSwipe($("#calendarBody"), direction => shiftCalendar(direction));
+      setupSwipe($("#calendarBody"), direction => state.calendarMode === "month"
+        ? shiftMonthSelectedDate(direction) : shiftCalendar(direction));
     }
 
     function setupSheetDrag() {
