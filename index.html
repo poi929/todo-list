@@ -5450,7 +5450,12 @@
       const fab = $("#fab").getBoundingClientRect();
       const bottomSpace = fab.bottom <= bodyTop ? bottomNav + 12
         : Math.max(bottomNav + 12, window.innerHeight - fab.top + 8);
-      const monthHeight = Math.max(weeks * 60 + 34, Math.floor(window.innerHeight - bodyTop - bottomSpace));
+      // スマホ幅では、選んだ日の一覧の見出しと最初の1件が下に見えるだけの高さを残す。
+      // ただし、予定の帯の文字が小さくなりすぎないよう、1週の高さは68pxより低くしない。
+      const fitHeight = Math.floor(window.innerHeight - bodyTop - bottomSpace);
+      const agendaPeek = narrow ? 110 : 0;
+      const monthHeight = Math.max(weeks * 60 + 34,
+        Math.min(fitHeight, Math.max(fitHeight - agendaPeek, weeks * 68 + 34)));
       const rowHeight = (monthHeight - 32 - 2) / weeks;
       // 日付だけの高さとし、祝日専用の空白は設けない。
       // 祝日がある日は先頭の帯に祝日を置き、予定・Todoも最低2段確保する。
