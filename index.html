@@ -907,6 +907,29 @@
 
     /* タイムラインが上端・下端に達したら、ページ全体のスクロールに引き継ぐ（終日の予定やTodoへ戻れるように） */
     .timeline-scroll { overscroll-behavior-y: auto; }
+    /* ===== スマホ幅の見やすさ（v132） ===== */
+    /* 追加メニューを開いている間は背景を暗くし、下の一覧と見分けやすくする。押すと閉じる。 */
+    .fab-scrim { position: fixed; inset: 0; z-index: 44; background: rgba(16, 24, 40, .32); animation: fadeIn .15s ease; }
+    @media (max-width: 959px) {
+      /* 週表示の最後の時間帯を、右下の追加ボタンより上までスクロールできるようにする */
+      #weekTimelineScroll::after { content: ""; display: block; height: 84px; }
+    }
+    @media (max-width: 719px) {
+      /* Todo のボード：カテゴリ列を細くし、3日分を表示して1日ずつ止まる横スクロールにする */
+      .board-wrap { --board-cat: 68px; scroll-snap-type: x mandatory; scroll-padding-left: var(--board-cat); }
+      .board { min-width: 0; width: calc(var(--board-cat) + (100% - var(--board-cat)) / 3 * 7); }
+      .board .cat-cell { width: var(--board-cat); padding: 6px; font-size: 12px; overflow-wrap: anywhere; }
+      .board thead th:not(.cat-cell) { scroll-snap-align: start; }
+      .board-card { padding-right: 4px; }
+      .board-card .check { width: 26px; }
+      .board-card .check::before { width: 16px; height: 16px; }
+      .board-card .bt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+      /* 週表示・月表示の小さすぎる文字を読める大きさにする */
+      .week-col .tl-block { font-size: 11px; }
+      .week-col .tl-block .m { font-size: 10.5px; }
+      .week-allday .allday-chip { font-size: 11px; }
+      .month-grid .m-more { font-size: 10px; line-height: 10px; }
+    }
   </style>
 </head>
 <body>
@@ -922,7 +945,7 @@
       <button class="tab" type="button" data-nav="calendar"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M7.5 13.5h.01M12 13.5h.01M16.5 13.5h.01M7.5 17h.01M12 17h.01"/></svg><span>カレンダー</span></button>
       <button class="tab" type="button" data-nav="todos"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg><span>Todo</span></button>
       <button class="tab" type="button" data-nav="timetable"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15M15 4.5v15"/></svg><span>時間割</span></button>
-      <button class="tab tab-settings" type="button" data-nav="more"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg><span>設定</span></button>
+      <button class="tab tab-settings" type="button" data-nav="more"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg><span>設定</span></button>
     </nav>
 
     <div class="main-column">
@@ -932,7 +955,7 @@
         <div class="top-actions">
           <button id="githubAutoIndicator" class="sync-indicator" type="button" aria-label="GitHubの同期状態を確認" hidden></button>
           <button id="topToday" class="chip-button" type="button" hidden>今日</button>
-          <button class="icon-button top-settings" type="button" data-nav="more" aria-label="設定"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/></svg></button>
+          <button class="icon-button top-settings" type="button" data-nav="more" aria-label="設定"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg></button>
         </div>
       </header>
 
@@ -1163,6 +1186,7 @@
     </div>
   </div>
 
+  <div id="fabScrim" class="fab-scrim" hidden></div>
   <button id="fab" class="fab" type="button" aria-label="追加する"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v14M5 12h14"/></svg></button>
   <div id="fabMenu" class="fab-menu" hidden>
     <button type="button" data-add-kind="todo"><svg class="icon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/></svg><span>Todo</span></button>
@@ -1546,7 +1570,7 @@
   </div>
 
   <script>
-    const APP_VERSION = "v131";
+    const APP_VERSION = "v132";
     // 保存キーは変更しない。旧版の removeOldStorageKeys() は「todo-calendar-board-v数字」の
     // 自分以外のキーを削除するため、キー名を変えると旧版へ戻した時に新データが消える。
     const STORAGE_KEY = "todo-calendar-board-v96";
@@ -4330,7 +4354,7 @@
       calendar: '<rect x="3" y="4.5" width="18" height="16" rx="2.5"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/><path d="M7.5 13.5h.01M12 13.5h.01M16.5 13.5h.01M7.5 17h.01M12 17h.01"/>',
       check: '<circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.2 2.4 2.4 4.6-5"/>',
       table: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 9.5h17M3.5 14.5h17M9 4.5v15M15 4.5v15"/>',
-      settings: '<path d="M4 7h9M17 7h3M4 12h3M11 12h9M4 17h11M19 17h1"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="17" r="2"/>',
+      settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
       left: '<path d="m14.5 6-6 6 6 6"/>',
       right: '<path d="m9.5 6 6 6-6 6"/>',
       down: '<path d="m6 9.5 6 6 6-6"/>',
@@ -4615,6 +4639,8 @@
     // ---- FAB
     function openFabMenu() {
       $("#fabMenu").hidden = false;
+      const scrim = $("#fabScrim");
+      if (scrim) scrim.hidden = false;
       $("#fab").classList.add("open");
       $("#fab").setAttribute("aria-expanded", "true");
     }
@@ -4622,6 +4648,8 @@
       const menu = $("#fabMenu");
       if (!menu) return;
       menu.hidden = true;
+      const scrim = $("#fabScrim");
+      if (scrim) scrim.hidden = true;
       $("#fab").classList.remove("open");
       $("#fab").setAttribute("aria-expanded", "false");
     }
@@ -5262,7 +5290,7 @@
       if (key.includes("|today")) target = nowMinutes() - 60;
       else if (firstStart !== null && firstStart !== undefined) target = firstStart - 30;
       else target = 8 * 60;
-      scrollBox.scrollTop = Math.max(0, (target - startHour * 60) / 60 * pxPerHour);
+      scrollBox.scrollTop = Math.max(0, (target - startHour * 60) / 60 * pxPerHour - 12);
     }
 
     function renderCalendarWeek(start) {
