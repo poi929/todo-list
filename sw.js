@@ -1,17 +1,17 @@
 // Todo Calendar Board Service Worker
 // 方針：
-// - 画面（HTML）はネットワーク優先。ブラウザのHTTPキャッシュを使わず（no-store）最新を取りに行き、
-//   オフラインや応答が遅い時だけ保存済みのHTMLを返す。これで古いHTMLが出続けない。
-// - アイコンやマニフェストは保存済みを先に返し、裏で更新する。
+// - 画面（HTML）は保存済みを先に返してすぐ起動する（v134 まではネットワーク優先で、起動のたびに最大4秒待っていた）。
+//   同時に裏で最新を取りに行き（no-store）、内容が変わっていたら保存し直して画面に「新しい版」を知らせる。
+//   保存済みが無い初回だけはネットワークの結果を待つ。
+// - アイコンやマニフェストも保存済みを先に返し、裏で更新する。
 // - 版ごとにキャッシュ名を変え、有効化の時に同じアプリの古いキャッシュだけを削除する
 //   （github.io の同じアカウントの別アプリのキャッシュには触れない）。
-const VERSION = "v126";
+const VERSION = "v134";
 const CACHE_PREFIX = "todo-calendar-board-";
 const CACHE_NAME = CACHE_PREFIX + VERSION;
 const HTML_URL = new URL("./index.html", self.registration.scope).href;
 const CORE_ASSETS = ["./index.html", "./manifest.webmanifest"];
 const OPTIONAL_ASSETS = ["./icon-192.png", "./icon-512.png", "./icon-maskable-192.png", "./icon-maskable-512.png"];
-const NETWORK_TIMEOUT_MS = 4000;
 
 self.addEventListener("install", event => {
   event.waitUntil((async () => {
@@ -54,21 +54,35 @@ function isHtmlRequest(request, url) {
   return url.origin === scope.origin && (url.pathname === scope.pathname || url.pathname === scope.pathname + "index.html");
 }
 
-async function htmlNetworkFirst(request) {
+// 最新のHTMLを取得して保存する。保存済みと内容が違えば、開いている画面に知らせる。
+async function refreshHtml(cache, previous) {
+  const response = await fetch(HTML_URL, { cache: "no-store" });
+  if (!response.ok) return response;
+  let changed = false;
+  if (previous) {
+    const oldTag = previous.headers.get("etag"), newTag = response.headers.get("etag");
+    changed = oldTag && newTag ? oldTag !== newTag : (await previous.text()) !== (await response.clone().text());
+  }
+  await cache.put(HTML_URL, response.clone());
+  if (changed) {
+    const windows = await self.clients.matchAll({ type: "window" });
+    windows.forEach(client => client.postMessage({ type: "html-updated" }));
+  }
+  return response;
+}
+
+async function htmlCacheFirst(event) {
   const cache = await caches.open(CACHE_NAME);
-  const network = fetch(HTML_URL, { cache: "no-store" }).then(async response => {
-    if (response.ok) await cache.put(HTML_URL, response.clone());
-    return response;
-  });
-  const timeout = new Promise(resolve => setTimeout(() => resolve(null), NETWORK_TIMEOUT_MS));
-  try {
-    const first = await Promise.race([network, timeout]);
-    if (first && first.ok) return first;
-  } catch {}
   const cached = await cache.match(HTML_URL);
-  if (cached) return cached;
-  // 保存済みが無い時は、遅くてもネットワークの結果を待つ。
-  return network;
+  const refresh = refreshHtml(cache, cached ? cached.clone() : null).catch(() => null);
+  if (cached) {
+    event.waitUntil(refresh);
+    return cached;
+  }
+  // 保存済みが無い時は、ネットワークの結果を待つ。
+  const fresh = await refresh;
+  return fresh || new Response("オフラインのため開けません。通信できる場所で開き直してください。",
+    { status: 503, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 }
 
 async function assetCacheFirst(request) {
@@ -90,7 +104,7 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.endsWith("/sw.js")) return;
   if (isHtmlRequest(request, url)) {
-    event.respondWith(htmlNetworkFirst(request));
+    event.respondWith(htmlCacheFirst(event));
     return;
   }
   const scope = new URL(self.registration.scope);

@@ -64,8 +64,9 @@ function harness(options={}) {
     flags:()=>({saveBlocked,savePending}),getStorageKey:()=>STORAGE_KEY,
     auto:{start:startGitHubAutoSync,enable:enableGitHubAutoSync,run:githubAutoRun,flush:githubAutoFlush,retry:githubAutoRetry,inspect:inspectGitHubAutoRemote,
       record:()=>githubAuto,comparable:githubAutoComparable,local:githubAutoLocalCanonical,busy:()=>githubSyncBusy,
-      external:()=>githubAutoExternal}};`,context);
+      external:()=>githubAutoExternal,resume:githubAutoResume,sheets:()=>sheetStack}};`,context);
   context.renderSystemBanner=()=>{};
+  context.renderAll=()=>{};context.invalidateViews=()=>{};
   context.loadImageCache=async()=>{};
   context.backupRawToIdb=async(raw,reason)=>{backups.push({raw,reason});if(options.noIdb)throw new Error('unavailable');};
   context.confirmDialog=async config=>{confirmations.push(config);return typeof options.confirm==='function' ? options.confirm(config,context) : options.confirm===undefined?true:options.confirm;};
@@ -431,11 +432,11 @@ test('checking while auto sync is off cannot turn it on',async()=>{
   assert.equal(await h.api.auto.enable({enable:false}),true);assert.equal(h.api.auto.record().enabled,false);assert.equal(puts(h),1);
 });
 
-test('auto debounce sends exactly three seconds after the latest substantive change',async()=>{
+test('auto debounce sends exactly one second after the latest substantive change',async()=>{
   const h=await autoReady();edit(h,'first');
   assert.equal(JSON.parse(h.values.get(MAIN)).todos[0].title,'first');
-  assert.equal(h.api.auto.record().pending,true);await h.tick(2000);assert.equal(puts(h),1);
-  edit(h,'last');await h.tick(2999);assert.equal(puts(h),1);
+  assert.equal(h.api.auto.record().pending,true);await h.tick(500);assert.equal(puts(h),1);
+  edit(h,'last');await h.tick(999);assert.equal(puts(h),1);
   await h.tick(1);assert.equal(puts(h),2);assert.equal(remoteState(h).todos[0].title,'last');
   assert.equal(h.api.auto.record().pending,false);
 });
@@ -471,13 +472,31 @@ test('a resumed offline browser detects a newer remote and does not replay an ol
   assert.equal(restarted.api.getState().todos[0].title,'offline edit');assert.equal(remoteState(h).todos[0].title,'newer elsewhere');
 });
 
-test('remote changes pause a clean browser too without accepting a new baseline',async()=>{
-  const h=await autoReady(),base=h.api.auto.record().baseSha;
+test('remote-only changes are loaded into a clean browser after backing up, without a commit',async()=>{
+  const h=await autoReady();
   const payload=JSON.parse(Buffer.from(h.server.file.content,'base64').toString('utf8'));
-  payload.state.todos[0].title='other device';h.server.file=file(JSON.stringify(payload),'c'.repeat(40));
-  assert.equal(await h.api.auto.run(),false);assert.equal(h.api.auto.record().paused,'remote');
-  assert.equal(h.api.auto.record().baseSha,base);assert.equal(puts(h),1);
-  h.api.auto.retry();await h.tick(60000);assert.equal(puts(h),1);
+  payload.state.todos.push({id:'from-ai',kind:'todo',title:'AIが追加したTodo',date:'2026-11-02',importance:'高',done:false});
+  h.server.file=file(JSON.stringify(payload),'c'.repeat(40));
+  assert.equal(await h.api.auto.run(),true);
+  assert.equal(h.api.auto.record().paused,'');assert.equal(h.api.auto.record().baseSha,'c'.repeat(40));
+  assert.equal(h.api.auto.record().pending,false);assert.equal(puts(h),1);
+  assert.deepEqual(Array.from(h.api.getState().todos,todo=>todo.id),['shared','from-ai']);
+  assert.equal(JSON.parse(h.values.get(MAIN)).todos[1].title,'AIが追加したTodo');
+  assert.match(h.backups.at(-1).reason,/自動で読み込む前/);assert.equal(JSON.parse(h.backups.at(-1).raw).todos.length,1);
+  assert.equal(h.api.auto.record().log[0].kind,'読み込み');
+  edit(h,'edited after load');await h.tick(1000);assert.equal(puts(h),2);
+  assert.deepEqual(remoteState(h).todos.map(todo=>todo.title),['edited after load','AIが追加したTodo']);
+});
+
+test('a remote update is not loaded while an input sheet is open',async()=>{
+  const h=await autoReady();
+  const payload=JSON.parse(Buffer.from(h.server.file.content,'base64').toString('utf8'));
+  payload.state.todos[0].title='remote edit';h.server.file=file(JSON.stringify(payload),'c'.repeat(40));
+  h.api.auto.sheets().push('itemSheet');
+  assert.equal(await h.api.auto.run(),false);assert.equal(h.api.getState().todos[0].title,'original');
+  assert.equal(h.api.auto.record().paused,'');
+  h.api.auto.sheets().pop();await h.tick(5000);
+  assert.equal(h.api.getState().todos[0].title,'remote edit');assert.equal(puts(h),1);
 });
 
 test('remote version changes cannot be bypassed by a newer exportedAt or by retry',async()=>{
@@ -655,16 +674,50 @@ test('a rate limit honors Retry-After and does not retry at the three-second deb
   limited=false;await h.tick(1);assert.equal(puts(h),2);assert.equal(remoteState(h).todos[0].title,'limited edit');
 });
 
-test('a held origin lock prevents concurrent network requests from another tab',async()=>{
-  const h=await autoReady();h.context.navigator.locks.held=true;edit(h,'wait for other tab');await h.tick(3000);
-  assert.equal(puts(h),1);assert.equal(h.api.auto.record().paused,'attention');
-  h.context.navigator.locks.held=false;h.api.auto.retry();await h.tick(0);assert.equal(puts(h),2);
+test('a held origin lock prevents concurrent network requests and retries later without pausing',async()=>{
+  const h=await autoReady();h.context.navigator.locks.held=true;edit(h,'wait for other tab');await h.tick(1000);
+  assert.equal(puts(h),1);assert.equal(h.api.auto.record().paused,'');
+  h.context.navigator.locks.held=false;await h.tick(5000);assert.equal(puts(h),2);
+  assert.equal(remoteState(h).todos[0].title,'wait for other tab');
 });
 
 test('continuous changes are sent within sixty seconds instead of postponing forever',async()=>{
   const h=await autoReady();edit(h,'start');
-  for(let i=0;i<29;i++){await h.tick(2000);edit(h,'edit '+i);}
-  assert.equal(puts(h),1);await h.tick(2000);assert.equal(puts(h),2);
+  for(let i=0;i<99;i++){await h.tick(600);edit(h,'edit '+i);}
+  assert.equal(puts(h),1);await h.tick(600);assert.equal(puts(h),2);
+});
+
+test('long network failures never pause auto sync, and coming back online sends immediately',async()=>{
+  let down=false;
+  const h=await autoReady({fetch:async(url,init,route)=>{if(down)throw new Error('network');return route(url,init);}});
+  down=true;edit(h,'sent after recovery');
+  for(let i=0;i<12;i++)await h.tick(300000);
+  assert.equal(h.api.auto.record().paused,'');assert.equal(h.api.auto.record().pending,true);assert.equal(puts(h),1);
+  assert.equal(h.api.auto.record().log[0].kind,'再試行待ち');assert.ok(h.api.auto.record().log[0].count>5);
+  down=false;await h.emit('window:online');await h.tick(0);
+  assert.equal(puts(h),2);assert.equal(remoteState(h).todos[0].title,'sent after recovery');
+});
+
+test('a pause left by an older version is resumed when the app returns to the foreground',async()=>{
+  const h=await autoReady();edit(h,'stuck before update');
+  h.api.auto.record();h.values.set(AUTO,JSON.stringify({...h.api.auto.record(),paused:'attention',pauseMessage:'old'}));
+  const restarted=harness({values:new Map(h.values),server:h.server});await restarted.api.auto.start();await restarted.tick(0);
+  assert.equal(restarted.api.auto.record().paused,'');assert.equal(puts(restarted),1);
+  assert.equal(remoteState(restarted).todos[0].title,'stuck before update');
+});
+
+test('a missing token pauses for the person and entering it resumes sending',async()=>{
+  const h=await autoReady();h.node('#githubSyncToken').value='';edit(h,'needs token');await h.tick(1000);
+  assert.equal(h.api.auto.record().paused,'auth');assert.equal(puts(h),1);
+  assert.match(h.api.auto.record().log[0].kind,/停止（トークン）/);
+  h.node('#githubSyncToken').value=DEMO;h.fire('#githubSyncToken','change');await h.tick(0);
+  assert.equal(h.api.auto.record().paused,'');assert.equal(remoteState(h).todos[0].title,'needs token');
+});
+
+test('a manual save right after auto sync does not ask to overwrite this device’s own version',async()=>{
+  const h=await autoReady();edit(h,'auto sent');await h.tick(1000);assert.equal(puts(h),2);
+  const count=h.confirmations.length;edit(h,'manual');assert.equal(await h.api.saveToGitHub(),true);
+  assert.equal(h.confirmations.length,count);assert.equal(remoteState(h).todos[0].title,'manual');
 });
 
 test('a successful GitHub restore establishes its baseline and does not upload again on restart',async()=>{

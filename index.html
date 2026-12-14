@@ -1151,7 +1151,11 @@
                 <button id="githubAutoRetry" class="button" type="button" hidden>同期を再開する</button>
                 <button id="githubAutoRestore" class="button primary" type="button" hidden>GitHubから読み込む</button>
               </div>
-              <p class="muted small">初回はGitHubの内容を確認します。別の端末で更新されていたら上書きせず停止します。未送信の変更は次回起動時に再確認して送信します。アプリを閉じた後の送信完了は保証されません。</p>
+              <details style="margin:8px 0">
+                <summary class="small">同期の記録（停止・再試行・読み込み、直近20件）</summary>
+                <p id="githubAutoLog" class="small muted" style="white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0">まだ記録はありません。</p>
+              </details>
+              <p class="muted small">初回はGitHubの内容を確認します。通信できない間は止めずに自動で再試行し、通信が戻った時やアプリを開いた時にも送信します。GitHub側だけが更新された時（AIによる追加など）は、この端末に未送信の変更がなければ自動で読み込みます。両方に変更がある時だけ、上書きせずに停止します。アプリを閉じた後の送信完了は保証されません。</p>
             </div>
             <div style="display:flex;flex-wrap:wrap;gap:8px">
               <button id="githubSyncSave" class="button primary" type="button">GitHubに保存</button>
@@ -1565,12 +1569,12 @@
   </div>
 
   <div id="updateNotice" class="update-notice" hidden>
-    <span>新しいバージョンを読み込みました。</span>
+    <span>新しいバージョンがあります。</span>
     <button type="button" class="button primary" id="applyUpdate">再読み込み</button>
   </div>
 
   <script>
-    const APP_VERSION = "v133";
+    const APP_VERSION = "v134";
     // 保存キーは変更しない。旧版の removeOldStorageKeys() は「todo-calendar-board-v数字」の
     // 自分以外のキーを削除するため、キー名を変えると旧版へ戻した時に新データが消える。
     const STORAGE_KEY = "todo-calendar-board-v96";
@@ -6151,7 +6155,11 @@
           || [".", ".."].includes(repository.split("/")[1])) {
         throw githubSyncError("保存先は「poi929/todoboard-data」のように、所有者／リポジトリ名で入力してください。");
       }
-      if (!token || /\s/.test(token)) throw githubSyncError("GitHubトークンを入力してください。空白や改行は含めないでください。");
+      if (!token || /\s/.test(token)) {
+        const failure = githubSyncError("GitHubトークンを入力してください。空白や改行は含めないでください。");
+        failure.needsToken = true;
+        throw failure;
+      }
       persistGitHubSyncSettings();
       return { repository, token, path: repository.split("/").map(encodeURIComponent).join("/") };
     }
@@ -6244,7 +6252,11 @@
     async function githubSyncPayload({ automatic = false } = {}) {
       githubSyncCheckLocal();
       await loadImageCache();
-      if (imageMigrationRunning) throw githubSyncError("画像を準備中です。少し待ってから保存してください。");
+      if (imageMigrationRunning) {
+        const failure = githubSyncError("画像を準備中です。少し待ってから保存してください。");
+        failure.temporary = true;
+        throw failure;
+      }
       if (!saveState({ silent: true })) throw githubSyncError("現在のデータを端末に保存できなかったため、GitHubへの保存を中止しました。");
       // 確認中に元のstateが変わっても、確認した書き出し内容だけを保存する。
       const exported = JSON.parse(JSON.stringify(exportableState()));
@@ -6278,7 +6290,11 @@
         githubAutoAssertCurrent();
         if (navigator.locks?.request) {
           return await navigator.locks.request("todo-calendar-board-github-sync", { ifAvailable: true }, async lock => {
-            if (!lock) throw githubSyncError("別のタブで同期中です。処理が終わってから確認してください。");
+            if (!lock) {
+              const failure = githubSyncError("別のタブで同期中です。処理が終わってから確認してください。");
+              failure.temporary = true;
+              throw failure;
+            }
             githubAutoAssertCurrent();
             return action(githubSyncCredentials());
           });
@@ -6305,7 +6321,9 @@
         if (existing) {
           const text = githubSyncDecodeFile(existing);
           if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(existing.sha || "")) throw githubSyncError("GitHub上のファイルの版を確認できなかったため、上書きしませんでした。");
-          if (githubSyncSettings.remoteRepo !== credentials.repository || githubSyncSettings.remoteBranch !== repo.default_branch || githubSyncSettings.remoteSha !== existing.sha) {
+          // 自動同期が照合済みの版なら、この端末が保存した内容なので確認しない。
+          const knownByAuto = githubAuto.repository === credentials.repository && githubAuto.branch === repo.default_branch && githubAuto.baseSha === existing.sha;
+          if (!knownByAuto && (githubSyncSettings.remoteRepo !== credentials.repository || githubSyncSettings.remoteBranch !== repo.default_branch || githubSyncSettings.remoteSha !== existing.sha)) {
             let exportedAt;
             try { exportedAt = JSON.parse(text).exportedAt; } catch {}
             const answer = await confirmDialog({ title: "GitHubのデータを上書きしますか？",
@@ -6537,15 +6555,42 @@
       indicator.textContent = short;
       indicator.setAttribute("data-warning", String(problem || Boolean(githubAuto.pending) || Boolean(githubAuto.inFlight)));
       indicator.setAttribute("title", message);
+      const log = Array.isArray(githubAuto.log) ? githubAuto.log : [];
+      $("#githubAutoLog").textContent = log.length
+        ? log.map(entry => `${githubSyncDateLabel(entry.at)}　${entry.kind}${entry.count > 1 ? `（${entry.count}回）` : ""}：${entry.message}`).join("\n")
+        : "まだ記録はありません。";
+    }
+
+    // 停止・再試行・自動読み込みの記録。止まった理由を後から確認できるよう直近20件を残す。
+    const GITHUB_AUTO_PAUSE_LABELS = { conflict: "内容の衝突", remote: "GitHub側の更新", auth: "トークン", setup: "設定", storage: "端末の保存", attention: "要確認" };
+    function githubAutoLogWith(kind, message) {
+      const log = Array.isArray(githubAuto.log) ? githubAuto.log.slice(0, 20) : [];
+      const at = new Date().toISOString();
+      const text = String(message || "").slice(0, 300);
+      if (log[0] && log[0].kind === kind && log[0].message === text) log[0] = { ...log[0], at, count: (Number(log[0].count) || 1) + 1 };
+      else log.unshift({ at, kind, message: text });
+      return log.slice(0, 20);
+    }
+
+    function githubAutoAddLog(kind, message) {
+      try { githubAutoWrite({ ...githubAuto, log: githubAutoLogWith(kind, message) }); } catch {}
     }
 
     function githubAutoPause(reason, message) {
       clearTimeout(githubAutoTimer); githubAutoTimer = null;
       githubAutoNotice = message;
-      try { githubAutoWrite({ ...githubAuto, paused: reason, pauseMessage: message }); }
+      try { githubAutoWrite({ ...githubAuto, paused: reason, pauseMessage: message, log: githubAutoLogWith(`停止（${GITHUB_AUTO_PAUSE_LABELS[reason] || reason}）`, message) }); }
       catch (error) { githubAuto.paused = "storage"; githubAutoNotice = error.message; }
       setGitHubSyncStatus(githubAutoNotice, true);
       renderGitHubAutoStatus();
+    }
+
+    // アプリを開いた時・画面に戻った時・通信が戻った時に呼ぶ。人の判断が要らない停止は自動で再開する。
+    function githubAutoResume() {
+      if (!githubAutoReady || !githubAuto.enabled || githubAutoExternal) return;
+      githubAutoRetryCount = 0;
+      if (githubAuto.paused === "attention" || (githubAuto.paused === "auth" && $("#githubSyncToken").value.trim())) githubAutoRetry();
+      else if (!githubAuto.paused) githubAutoSchedule(0);
     }
 
     function githubAutoSchedule(delay = 1000) {
@@ -6606,15 +6651,61 @@
     function githubAutoHandleError(error) {
       if (githubAutoExternal) { githubAutoNotice = error.message; renderGitHubAutoStatus(); return; }
       const rateLimited = error.rateLimited;
-      const transient = error.transient || error.status >= 500 || rateLimited;
-      if (transient && githubAuto.enabled && ++githubAutoRetryCount <= 5) {
-        githubAutoNotice = "通信を完了できません。未送信の変更は残っています。接続後に再確認します。";
-        const delay = Math.min(300000, 5000 * 2 ** (githubAutoRetryCount - 1));
-        githubAutoSchedule(rateLimited ? Math.max(delay, error.retryMs || 60000) : delay);
+      // 通信の失敗・GitHub側の一時的な障害・画像の準備中・別タブの同期中は、止めずに間隔を空けて再試行し続ける。
+      const temporary = error.transient || error.temporary || error.status >= 500 || rateLimited;
+      if (temporary && githubAuto.enabled) {
+        githubAutoRetryCount += 1;
+        const delay = Math.min(300000, 5000 * 2 ** Math.min(githubAutoRetryCount - 1, 6));
+        const wait = rateLimited ? Math.max(delay, error.retryMs || 60000) : delay;
+        const seconds = Math.round(wait / 1000);
+        githubAutoNotice = `${error.temporary ? error.message : "GitHubと通信できませんでした。"}\n未送信の変更は端末に残っています。${seconds >= 60 ? `約${Math.round(seconds / 60)}分` : `${seconds}秒`}後に自動で再試行します（通信が戻った時やアプリを開いた時にも再試行します）。`;
+        githubAutoAddLog("再試行待ち", error.message);
+        githubAutoSchedule(wait);
         renderGitHubAutoStatus();
       } else {
-        githubAutoPause(error.status === 409 ? "conflict" : error.status === 401 || error.status === 403 ? "auth" : "attention", error?.message || "同期を完了できませんでした。未送信の変更は残っています。");
+        const reason = error.status === 409 ? "conflict" : error.status === 401 || error.status === 403 || error.needsToken ? "auth" : "attention";
+        githubAutoPause(reason, error?.message || "同期を完了できませんでした。未送信の変更は残っています。");
       }
+    }
+
+    // この端末に未送信の変更がないか、最後にGitHubと一致した内容と比べて確かめる。
+    async function githubAutoLocalMatchesBase() {
+      if (githubAuto.pending || githubAuto.inFlight) return false;
+      try { return await githubAutoHash(githubAutoLocalCanonical()) === githubAuto.baseHash; }
+      catch { return false; }
+    }
+
+    // GitHub側だけが更新された時（AIによる追加など）に、その版をこの端末へ読み込む。
+    // この端末に未送信の変更がない時だけ使うため、失われる変更はない。読み込む前の内容も端末内に退避する。
+    async function githubAutoLoadRemote(repo, repository, remote) {
+      const { loaded, dropped } = normalizeParsedState(remote.payload.state);
+      if (dropped) return false;
+      flushSave();
+      githubSyncCheckLocal();
+      const currentRaw = localStorage.getItem(STORAGE_KEY);
+      if (currentRaw) { try { await backupRawToIdb(currentRaw, "GitHubの更新を自動で読み込む前の退避"); } catch {} }
+      githubAutoAssertCurrent();
+      if (localStorage.getItem(STORAGE_KEY) !== currentRaw || !(await githubAutoLocalMatchesBase())) return false;
+      const previous = state;
+      githubAutoQuiet = true;
+      try {
+        state = applyNavigationState(loaded);
+        syncActiveTimetableAliases();
+        if (!saveState({ silent: true })) {
+          state = previous;
+          syncActiveTimetableAliases();
+          throw githubSyncError("GitHubの更新を端末に保存できませんでした。現在のデータは変更していません。");
+        }
+      } finally { githubAutoQuiet = false; }
+      await githubAutoAccept(repo, repository, remote.sha, remote.payload, []);
+      const savedAt = githubSyncDateLabel(remote.payload.exportedAt);
+      githubAutoAddLog("読み込み", `GitHubの更新（保存日時：${savedAt}）を読み込みました。`);
+      githubAutoNotice = `GitHubの更新を読み込みました。\nGitHubの保存日時：${savedAt}\n読み込む前のデータは端末内に退避しています。`;
+      setGitHubSyncStatus(githubAutoNotice);
+      try { invalidateViews(); renderAll(); } catch (error) { console.warn("再描画に失敗しました。", error); }
+      renderGitHubAutoStatus();
+      moveInlineImagesToIdb({ backup: false }).catch(() => {});
+      return true;
     }
 
     async function githubAutoRun() {
@@ -6641,7 +6732,16 @@
           }
         }
         if (remote.sha !== githubAuto.baseSha) {
-          githubAutoPause(githubAuto.pending ? "conflict" : "remote", `別の端末で更新されています。自動上書きを停止しました。\nGitHubの保存日時：${githubSyncDateLabel(remote.payload.exportedAt)}\nこの端末の変更は残っています。「データを書き出す」で保管してから「GitHubから読み込む」を使用できます。`); return false;
+          if (!githubAuto.pending && await githubAutoLocalMatchesBase()) {
+            if (sheetStack.length) {
+              // 入力中に内容を置き換えない。入力欄を閉じた後に読み込む。
+              githubAutoNotice = "GitHubに新しい更新があります。入力欄を閉じた後に読み込みます。";
+              githubAutoSchedule(5000);
+              return false;
+            }
+            if (await githubAutoLoadRemote(repo, credentials.repository, remote)) return true;
+          }
+          githubAutoPause(githubAuto.pending ? "conflict" : "remote", `GitHubのデータが別の場所（別の端末やAIなど）で更新されています。この端末にも未送信の変更があるため、どちらも上書きせずに自動同期を停止しました。\nGitHubの保存日時：${githubSyncDateLabel(remote.payload.exportedAt)}\nこの端末の変更は残っています。「データを書き出す」で保管してから「GitHubから読み込む」を使用できます。`); return false;
         }
         let prepared;
         githubAutoQuiet = true;
@@ -6654,6 +6754,7 @@
         if (hash === githubAuto.baseHash) {
           const pending = githubAutoLocalCanonical() !== comparable;
           githubAutoWrite({ ...githubAuto, pending, lastCheckedAt: new Date().toISOString() });
+          githubAutoRetryCount = 0;
           githubAutoFirstChange = pending ? Date.now() : 0;
           githubAutoNotice = pending ? "追加の変更を次に送信します。" : "GitHubの内容を確認しました。未送信の変更はありません。";
           setGitHubSyncStatus(githubAutoNotice);
@@ -6768,11 +6869,15 @@
           renderGitHubAutoStatus();
         }
       });
-      window.addEventListener?.("online", () => { if (githubAuto.enabled && !githubAuto.paused) githubAutoSchedule(0); });
+      $("#githubSyncToken").addEventListener("change", () => {
+        // トークンを入力し直したら、トークンが原因の停止から再開する。
+        if (githubAuto.enabled && githubAuto.paused === "auth" && $("#githubSyncToken").value.trim()) githubAutoRetry();
+      });
+      window.addEventListener?.("online", githubAutoResume);
       window.addEventListener?.("offline", renderGitHubAutoStatus);
       document.addEventListener?.("visibilitychange", () => {
         if (document.visibilityState === "hidden") githubAutoFlush();
-        else if (githubAuto.enabled && !githubAuto.paused) githubAutoSchedule(0);
+        else githubAutoResume();
       });
       window.addEventListener?.("pagehide", githubAutoFlush);
       if (!githubSyncSettings.lastAction && githubAuto.lastSyncedAt) {
@@ -6786,7 +6891,7 @@
         if (githubAuto.enabled && localStorage.getItem(STORAGE_KEY) !== githubAutoLocalRaw) githubAutoExternal = true;
         githubAutoSeen = githubAutoLocalCanonical();
         githubAutoReady = true;
-        if (githubAuto.enabled && !githubAuto.paused) githubAutoSchedule(0);
+        githubAutoResume();
         renderGitHubAutoStatus();
       } catch (error) { githubAutoPause("attention", error.message); }
     }
@@ -6801,7 +6906,7 @@
     function githubAutoRetry() {
       if (githubAutoExternal || ["conflict", "remote", "setup"].includes(githubAuto.paused)) return;
       try {
-        githubAutoWrite({ ...githubAuto, paused: "" });
+        githubAutoWrite({ ...githubAuto, paused: "", ...(githubAuto.paused ? { log: githubAutoLogWith("再開", "自動同期を再開しました。") } : {}) });
         githubAutoRetryCount = 0;
         githubAutoNotice = "GitHubの内容を再確認します。";
         githubAutoSchedule(0);
@@ -9007,9 +9112,15 @@
 
   </script>
   <script>
-    // Service Worker：HTMLは常に最新を取りに行く（sw.js 側）。アプリを開き直した時にも更新を確認し、
-    // 新しい版が有効になったら再読み込みを案内する（入力中の内容を失わないよう自動では再読み込みしない）。
+    // Service Worker：保存済みのHTMLですぐ起動し、裏で最新を取得する（sw.js 側）。新しい版が届いた時や
+    // Service Worker が更新された時は再読み込みを案内する（入力中の内容を失わないよう自動では再読み込みしない）。
     if ("serviceWorker" in navigator && location.protocol !== "file:") {
+      // 読み込み完了を待たずに登録し、起動直後に届く「新しい版」の知らせも受け取る。
+      navigator.serviceWorker.addEventListener("message", event => {
+        if (event.data?.type !== "html-updated") return;
+        const notice = document.getElementById("updateNotice");
+        if (notice) notice.hidden = false;
+      });
       window.addEventListener("load", () => {
         const hadController = Boolean(navigator.serviceWorker.controller);
         navigator.serviceWorker.register("./sw.js", { updateViaCache: "none" }).then(registration => {
